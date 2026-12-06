@@ -7,7 +7,7 @@ config="aerostarcomp.mixins.json"
 
 [[mods]]
 modId="aerostarcomp"
-version="1.1.0-aocgt"
+version="1.5.2-aocgt"
 displayName="AeroStar"
 logoFile="aerostar_icon.png"
 authors="Gabriel (BEGA)"
@@ -17,7 +17,7 @@ AeroStar connects Create Aeronautics physics ships (Sable sub-levels) to the Nor
 planet dimensions. Climb from a surface to its orbit with a Dimensional Drive, then use
 a Star Map to cross to another world.
 
-Modified fork (1.1.0-aocgt): works with Northstar 0.6, adds its own Star Maps, routes
+Modified fork (1.5.2-aocgt): works with Northstar 0.6, adds its own Star Maps, routes
 travel through orbits, and fixes ship and passenger selection on servers with several ships.
 '''
 

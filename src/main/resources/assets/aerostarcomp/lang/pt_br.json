@@ -33,5 +33,6 @@
   "item.aerostarcomp.star_map_venus": "Mapa Estelar: Vênus",
   "item.aerostarcomp.star_map_mercury": "Mapa Estelar: Mercúrio",
   "gui.aerostarcomp.then": "Depois: %s",
-  "gui.aerostarcomp.goggle.then": "Depois"
+  "gui.aerostarcomp.goggle.then": "Depois",
+  "message.aerostarcomp.rescued": "Sua nave não foi encontrada, então você foi levado ao ponto de spawn do mundo."
 }

@@ -7,6 +7,7 @@ import com.bega.aerostarcomp.item.AeroStarCompCreativeTabs;
 import com.bega.aerostarcomp.item.AeroStarCompItems;
 import com.bega.aerostarcomp.menu.AeroStarCompMenuTypes;
 import com.bega.aerostarcomp.physics.OrbitGravitySystem;
+import com.bega.aerostarcomp.recipe.AeroStarCompRecipes;
 import com.bega.aerostarcomp.transfer.ShipLogin;
 import com.bega.aerostarcomp.transfer.SubLevelDimensionTransfer;
 import com.mojang.logging.LogUtils;
@@ -36,13 +37,16 @@ public class AeroStarComp {
       AeroStarCompCreativeTabs.TABS.register(modEventBus);
       AeroStarCompBlockEntityTypes.BLOCK_ENTITY_TYPES.register(modEventBus);
       AeroStarCompMenuTypes.MENU_TYPES.register(modEventBus);
+      AeroStarCompRecipes.SERIALIZERS.register(modEventBus);
       modEventBus.addListener(this::onAddBlockEntityBlocks);
       NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
       NeoForge.EVENT_BUS.addListener(this::onServerTick);
       NeoForge.EVENT_BUS.addListener(OrbitGravitySystem::onPrePhysicsTick);
       NeoForge.EVENT_BUS.addListener(OrbitGravitySystem::onServerTick);
+      NeoForge.EVENT_BUS.addListener(OrbitGravitySystem::onBlockPlaced);
       NeoForge.EVENT_BUS.addListener(ShipLogin::onPlayerLoggedIn);
       NeoForge.EVENT_BUS.addListener(ShipLogin::onPlayerLoggedOut);
+      NeoForge.EVENT_BUS.addListener(SubLevelDimensionTransfer::onPlayerChangedDimension);
    }
 
    private void onAddBlockEntityBlocks(BlockEntityTypeAddBlocksEvent event) {
@@ -58,6 +62,6 @@ public class AeroStarComp {
 
    private void onServerTick(ServerTickEvent.Post event) {
       SubLevelDimensionTransfer.tick();
-      ShipLogin.tick();
+      ShipLogin.tick(event.getServer());
    }
 }

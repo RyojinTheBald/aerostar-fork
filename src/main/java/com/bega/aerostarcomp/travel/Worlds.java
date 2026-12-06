@@ -23,6 +23,8 @@ import net.minecraft.world.level.Level;
  *
  * <p>Northstar's dimensions are referred to by id, never through Northstar's classes, so a
  * Northstar update that moves its code around cannot break this mod.
+ *
+ * <p>More worlds can be added without touching this file: see {@link WorldsConfig}.
  */
 public final class Worlds {
    /** Height a ship has to climb above to leave a surface. */
@@ -37,8 +39,9 @@ public final class Worlds {
     * @param dimension   the dimension itself
     * @param orbit       true for an orbit, false for a surface
     * @param system      the planet this world belongs to; the Moon belongs to "earth"
-    * @param counterpart for a surface: the orbit a ship climbs to. For an orbit: the surface underneath
-    * @param mapArrival  where a Star Map of this world takes a ship (null for orbits, which have no map)
+    * @param counterpart for a surface: the orbit a ship climbs to. For an orbit: the surface underneath, or
+    *                    null for an orbit with nothing below it, which can then only be left with a Star Map
+    * @param mapArrival  where a Star Map of this world takes a ship; null if this world has no Star Map
     */
    public record World(String name, ResourceKey<Level> dimension, boolean orbit, String system, String counterpart, String mapArrival) {
    }
@@ -51,6 +54,10 @@ public final class Worlds {
    }
 
    private static final Map<String, World> BY_NAME = new LinkedHashMap<>();
+   /** Downward pull on ships, in blocks per second squared, for the orbits that have one (config file). */
+   private static final Map<String, Double> SHIP_GRAVITY = new LinkedHashMap<>();
+   /** How strongly such an orbit steadies ships; 1 where nothing is set (config file). */
+   private static final Map<String, Double> SHIP_STEADYING = new LinkedHashMap<>();
 
    static {
       surface("earth", Level.OVERWORLD, "earth", "earth_orbit", "earth_orbit");
@@ -63,6 +70,8 @@ public final class Worlds {
       orbit("venus_orbit", northstar("venus_orbit"), "venus", "venus");
       surface("mercury", northstar("mercury"), "mercury", "mercury_orbit", "mercury_orbit");
       orbit("mercury_orbit", northstar("mercury_orbit"), "mercury", "mercury");
+      // Worlds added by the modpack. Read here, before anything asks which Star Maps exist.
+      WorldsConfig.load();
    }
 
    private Worlds() {
@@ -78,6 +87,21 @@ public final class Worlds {
 
    private static void orbit(String name, ResourceKey<Level> dimension, String system, String surfaceBelow) {
       BY_NAME.put(name, new World(name, dimension, true, system, surfaceBelow, null));
+   }
+
+   /**
+    * Adds a world. Meant for {@link WorldsConfig}; must happen before items are registered, because
+    * every world with a map arrival gets a Star Map item.
+    *
+    * @return false if the name is already taken
+    */
+   public static boolean register(String name, ResourceKey<Level> dimension, boolean orbit, String system, String counterpart, String mapArrival) {
+      if (BY_NAME.containsKey(name)) {
+         return false;
+      }
+
+      BY_NAME.put(name, new World(name, dimension, orbit, system, counterpart, mapArrival));
+      return true;
    }
 
    public static World byName(String name) {
@@ -190,5 +214,36 @@ public final class Worlds {
    public static boolean navigatorRequired(ResourceKey<Level> current, World destination) {
       World here = byDimension(current);
       return here == null || !here.system().equals(destination.system());
+   }
+
+   /** Ticks between a player's game confirming a jump and the player being sat back down (config file). */
+   public static int seatDelayTicks() {
+      return WorldsConfig.seatDelayTicks;
+   }
+
+   /**
+    * The pull on ships in an orbit, in blocks per second squared. 0, the default, is a true orbit: ships
+    * float. Sable's own figure for Earth's surface is 11.
+    */
+   public static double shipGravity(World world) {
+      Double pull = world == null ? null : SHIP_GRAVITY.get(world.name());
+      return pull == null ? 0.0 : pull;
+   }
+
+   /**
+    * How strongly an orbit with a pull keeps ships upright and damps their rocking: 1 is the standard
+    * strength, 0 turns it off. Only matters where {@link #shipGravity} is above 0.
+    */
+   public static double shipSteadying(World world) {
+      Double strength = world == null ? null : SHIP_STEADYING.get(world.name());
+      return strength == null ? 1.0 : strength;
+   }
+
+   static void setShipSteadying(String name, double strength) {
+      SHIP_STEADYING.put(name, Math.max(0.0, strength));
+   }
+
+   static void setShipGravity(String name, double pull) {
+      SHIP_GRAVITY.put(name, Math.max(0.0, pull));
    }
 }

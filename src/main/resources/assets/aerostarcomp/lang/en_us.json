@@ -33,5 +33,8 @@
   "item.aerostarcomp.star_map_venus": "Star Map: Venus",
   "item.aerostarcomp.star_map_mercury": "Star Map: Mercury",
   "gui.aerostarcomp.then": "Then: %s",
-  "gui.aerostarcomp.goggle.then": "Then"
+  "gui.aerostarcomp.goggle.then": "Then",
+  "message.aerostarcomp.rescued": "Your ship could not be found, so you were returned to the world spawn.",
+  "aerostarcomp.assembler.pulled": "Nothing here will hold a ship still: it cannot be taken apart in this orbit",
+  "aerostarcomp.open_space.no_building": "Nothing holds here. Blocks can only be placed on a ship."
 }

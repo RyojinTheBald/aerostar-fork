@@ -38,6 +38,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import org.joml.Vector3d;
 
 public final class SubLevelDimensionTransfer {
@@ -45,7 +46,14 @@ public final class SubLevelDimensionTransfer {
    private static final ConcurrentLinkedQueue<SubLevelDimensionTransfer.PendingReapply> PENDING = new ConcurrentLinkedQueue<>();
    private static final int REAPPLY_TICKS = 60;
    private static final ConcurrentLinkedQueue<SubLevelDimensionTransfer.PendingRemount> PENDING_REMOUNT = new ConcurrentLinkedQueue<>();
-   private static final int REMOUNT_DELAY_TICKS = 10;
+   /** Tag on the invisible entity a player rides while waiting to be sat down (see {@link #hold}). */
+   private static final String HOLD_TAG = "aerostarcomp_hold";
+   /** A waiting player's feet are this far above the bottom of their seat block (a seat is 0.5 tall). */
+   private static final double SEAT_ANCHOR_HEIGHT = 0.6;
+   /** A riding player's feet are this far below the entity they ride. */
+   private static final double RIDING_DROP = 0.6;
+   /** Stop trying to sit a player down this long after the jump. */
+   private static final int REMOUNT_GIVE_UP_TICKS = 1200;
    private static final String SUPER_GLUE_ID = "create:super_glue";
    /** Clear space kept between an arriving ship and any ship already there, in blocks. */
    private static final double ARRIVAL_MARGIN = 8.0;
@@ -75,13 +83,168 @@ public final class SubLevelDimensionTransfer {
 
       if (!PENDING_REMOUNT.isEmpty()) {
          PENDING_REMOUNT.removeIf(job -> {
-            if (--job.ticksLeft > 0) {
+            ServerPlayer player = job.newPlotLevel.getServer().getPlayerList().getPlayer(job.playerUuid);
+            if (player == null || ++job.waitedTicks > REMOUNT_GIVE_UP_TICKS) {
+               discardHolder(job);
+               return true;
+            }
+
+            keepHeld(player, job);
+            if (player.isChangingDimension()) {
+               // Their game has not yet confirmed it is in the new dimension.
+               job.settledTicks = 0;
+               return false;
+            }
+
+            if (++job.settledTicks < Worlds.seatDelayTicks()) {
                return false;
             }
 
             remountSeated(job);
             return true;
          });
+      }
+   }
+
+   /**
+    * Holds a player in place from the moment they arrive until they are sat back down: they ride an
+    * invisible entity placed where their seat is. Riding, they cannot fall and cannot wander off.
+    *
+    * <p>The wait is short ({@code seat_delay_ticks} in the config file, 20 by default, counted from when
+    * the player's game confirms the change of dimension). It gives their game time to receive the ship
+    * before they are put on it. The long waits of 1.2.3 to 1.4.2 were aimed at a fault that turned out
+    * to have another cause; see {@link #onPlayerChangedDimension}.
+    *
+    * <p>Earlier versions left the player loose during that wait, and on a world with gravity they fell
+    * (1.2.3); 1.2.4 and 1.2.5 tried to hold them with Sable's login freeze, which did not stop a fall
+    * on arrival at Earth.
+    */
+   private static Entity hold(ServerPlayer player, ServerLevel level, double x, double y, double z) {
+      try {
+         Entity holder = EntityType.TEXT_DISPLAY.create(level);
+         if (holder == null) {
+            return null;
+         }
+
+         holder.moveTo(x, y + RIDING_DROP, z, 0.0F, 0.0F);
+         holder.addTag(HOLD_TAG);
+         if (!level.addFreshEntity(holder)) {
+            return null;
+         }
+
+         if (!player.startRiding(holder, true)) {
+            holder.discard();
+            return null;
+         }
+
+         return holder;
+      } catch (Throwable t) {
+         AeroStarComp.LOGGER.warn("Could not hold {} in place after the jump", player.getUUID(), t);
+         return null;
+      }
+   }
+
+   /** Puts a waiting player back on their holder if they have got off it (sneaking dismounts). */
+   private static void keepHeld(ServerPlayer player, SubLevelDimensionTransfer.PendingRemount job) {
+      Entity holder = job.holder;
+      if (holder != null && !holder.isRemoved() && player.getVehicle() == null && player.level() == holder.level()) {
+         player.startRiding(holder, true);
+      }
+   }
+
+   private static void discardHolder(SubLevelDimensionTransfer.PendingRemount job) {
+      if (job.holder != null && !job.holder.isRemoved()) {
+         job.holder.ejectPassengers();
+         job.holder.discard();
+      }
+   }
+
+   /**
+    * When a player leaves a dimension, makes the ships there forget them at once.
+    *
+    * <p>Sable keeps, for every ship, a list of the players whose games have been sent it. A player who
+    * changes dimension stays on the lists of the ships left behind until Sable next looks, and it then
+    * tells that player's game to drop each of them, naming the ship only by its storage slot. By then the
+    * game is in the new dimension, where the same slot number means a different ship: very often the one
+    * the player has just arrived on, since a dimension's first ship always takes the first slot. That
+    * ship vanishes from their screen for good, and sat on it they are shown out in ship storage space.
+    *
+    * <p>This was the fault put down to "sat down too early" on 6 Dec. The log of that jump shows the ship
+    * left behind in Mars orbit being unloaded, and the errors for the missing ship start in the player's
+    * game at once after. It happens on any change of dimension, not only this mod's jumps, so it is
+    * handled for all of them. Nothing needs sending: the game has already let go of the old dimension.
+    */
+   public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+      if (!(event.getEntity() instanceof ServerPlayer player)) {
+         return;
+      }
+
+      try {
+         ServerLevel left = player.server.getLevel(event.getFrom());
+         ServerSubLevelContainer container = left == null ? null : SubLevelContainer.getContainer(left);
+         if (container == null) {
+            return;
+         }
+
+         int forgotten = 0;
+         for (ServerSubLevel ship : container.getAllSubLevels()) {
+            if (ship.getTrackingPlayers().remove(player.getUUID())) {
+               forgotten++;
+            }
+         }
+
+         if (forgotten > 0) {
+            AeroStarComp.LOGGER
+               .info("{} ship(s) left behind in {} no longer count {} as watching", new Object[]{forgotten, event.getFrom().location(), player.getUUID()});
+         }
+      } catch (Throwable t) {
+         AeroStarComp.LOGGER.warn("Could not clear the ships {} left behind", player.getUUID(), t);
+      }
+   }
+
+   /** Whether any ship has arrived whose pilot is still waiting to be sat down. */
+   public static boolean anyAwaitingPilot() {
+      return !PENDING_REMOUNT.isEmpty();
+   }
+
+   /** Whether this ship has just arrived and its pilot is still waiting to be sat down. */
+   public static boolean isAwaitingPilot(SubLevel subLevel) {
+      for (SubLevelDimensionTransfer.PendingRemount job : PENDING_REMOUNT) {
+         if (job.newSubLevel == subLevel) {
+            return true;
+         }
+      }
+
+      return false;
+   }
+
+   /** A player who leaves the game while waiting is let go first, so that the holder is not saved with them. */
+   public static void releaseHold(ServerPlayer player) {
+      PENDING_REMOUNT.removeIf(job -> {
+         if (!job.playerUuid.equals(player.getUUID())) {
+            return false;
+         }
+
+         discardHolder(job);
+         return true;
+      });
+   }
+
+   /** The spot just above a seat, in the ship's own coordinates. */
+   private static Vec3 seatAnchor(BlockPos plotCenter, Vec3 seatLocalOffset, double seatYCorrection) {
+      BlockPos seatPos = BlockPos.containing(
+         plotCenter.getX() + seatLocalOffset.x, plotCenter.getY() + seatLocalOffset.y + seatYCorrection, plotCenter.getZ() + seatLocalOffset.z
+      );
+      return new Vec3(seatPos.getX() + 0.5, seatPos.getY() + SEAT_ANCHOR_HEIGHT, seatPos.getZ() + 0.5);
+   }
+
+   /** Where that spot is in the world right now, or null if the ship cannot say. */
+   private static Vec3 anchorInWorld(ServerSubLevel subLevel, Vec3 anchor) {
+      try {
+         Vec3 world = subLevel.logicalPose().transformPosition(anchor);
+         return Double.isFinite(world.x) && Double.isFinite(world.y) && Double.isFinite(world.z) ? world : null;
+      } catch (Throwable t) {
+         return null;
       }
    }
 
@@ -93,9 +256,13 @@ public final class SubLevelDimensionTransfer {
             return;
          }
 
-         if (player.getVehicle() != null) {
+         if (player.getVehicle() != null && player.getVehicle() != job.holder) {
+            // They have sat down somewhere themselves.
             return;
          }
+
+         AeroStarComp.LOGGER.info("[REMOUNT] sitting {} down {} ticks after the change of dimension", job.playerUuid, job.settledTicks);
+         player.resetFallDistance();
 
          double sx = job.newPlotCenter.getX() + job.seatLocalOffset.x;
          double sy = job.newPlotCenter.getY() + job.seatLocalOffset.y + job.seatYCorrection;
@@ -128,6 +295,8 @@ public final class SubLevelDimensionTransfer {
          logSeated(player, job, "recreated the captured seat, startRiding=" + ok);
       } catch (Exception e) {
          AeroStarComp.LOGGER.warn("Failed delayed re-seat of player after transfer", e);
+      } finally {
+         discardHolder(job);
       }
    }
 
@@ -217,6 +386,15 @@ public final class SubLevelDimensionTransfer {
       }
 
       List<CompoundTag> glueJoints = collectSuperGlue(subLevel, sourcePlotCenter);
+      // Force-load tickets go with the ship's id, and Sable drops them when the ship is removed.
+      Object forceLoads = null;
+
+      try {
+         forceLoads = ForceLoadCarry.take(sourceContainer, subLevel);
+      } catch (Throwable t) {
+         AeroStarComp.LOGGER.warn("Could not read the ship's force-load tickets; it will arrive without them", t);
+      }
+
       subLevel.getPlot().kickAllEntities();
       sourceContainer.removeSubLevel(subLevel, SubLevelRemovalReason.REMOVED);
       ServerSubLevelContainer targetContainer = SubLevelContainer.getContainer(target);
@@ -243,6 +421,16 @@ public final class SubLevelDimensionTransfer {
       }
 
       newSubLevel.updateLastPose();
+
+      try {
+         int carried = ForceLoadCarry.give(targetContainer, newSubLevel, forceLoads);
+         if (carried > 0) {
+            AeroStarComp.LOGGER.info("Carried {} force-load ticket(s) over to the arrived ship", carried);
+         }
+      } catch (Throwable t) {
+         AeroStarComp.LOGGER.warn("Could not put the ship's force-load tickets back; force-load it again by hand", t);
+      }
+
       applyScaledVelocity(newSubLevel, targetContainer, linearVelocity, angularVelocity, source.dimension(), target.dimension());
       int sourceMinBuildHeight = source.getMinBuildHeight();
       reapplyBlockEntities(plotData, newSubLevel, sourcePlotCenter, sourceMinBuildHeight, true);
@@ -495,17 +683,33 @@ public final class SubLevelDimensionTransfer {
             double destZ = arrivalZ + record.offset().z;
             ServerPlayer player = source.getServer().getPlayerList().getPlayer(record.uuid());
             if (player != null) {
+               boolean reseat = record.seatNbt() != null && record.seatLocalOffset() != null;
+               if (reseat) {
+                  // Arrive where the seat is, and wait there.
+                  Vec3 seatWorld = anchorInWorld(newSubLevel, seatAnchor(newPlotCenter, record.seatLocalOffset(), seatYCorrection));
+                  if (seatWorld != null && seatWorld.distanceToSqr(destX, destY, destZ) < 16.0 * 16.0) {
+                     destX = seatWorld.x;
+                     destY = seatWorld.y;
+                     destZ = seatWorld.z;
+                  }
+               }
+
                player.stopRiding();
                player.teleportTo(target, destX, destY, destZ, player.getYRot(), player.getXRot());
                retrack(player, newSubLevel);
                forgetLoginPoint(player, source);
-               if (record.seatNbt() != null && record.seatLocalOffset() != null) {
+               if (reseat) {
+                  Entity holder = hold(player, target, destX, destY, destZ);
                   PENDING_REMOUNT.add(
                      new SubLevelDimensionTransfer.PendingRemount(
-                        newSubLevel, newPlotLevel, newPlotCenter, record.uuid(), record.seatNbt(), record.seatLocalOffset(), seatYCorrection
+                        newSubLevel, newPlotLevel, newPlotCenter, record.uuid(), record.seatNbt(), record.seatLocalOffset(), seatYCorrection, holder
                      )
                   );
-                  AeroStarComp.LOGGER.info("[REMOUNT] scheduled delayed re-seat for player {} ({} ticks)", new Object[]{record.uuid(), 10});
+                  AeroStarComp.LOGGER
+                     .info(
+                        "[REMOUNT] holding player {} at their seat ({}); sitting them down {} ticks after their game confirms the change of dimension",
+                        new Object[]{record.uuid(), holder == null ? "could not create the holder" : "held", Worlds.seatDelayTicks()}
+                     );
                } else {
                   AeroStarComp.LOGGER.info("[REMOUNT] no seat captured for player {}; staying unseated", record.uuid());
                }
@@ -794,7 +998,10 @@ public final class SubLevelDimensionTransfer {
       final CompoundTag seatNbt;
       final Vec3 seatLocalOffset;
       final double seatYCorrection;
-      int ticksLeft;
+      /** The invisible entity the player rides while waiting; null if it could not be made. */
+      final Entity holder;
+      int waitedTicks;
+      int settledTicks;
 
       PendingRemount(
          ServerSubLevel newSubLevel,
@@ -803,7 +1010,8 @@ public final class SubLevelDimensionTransfer {
          UUID playerUuid,
          CompoundTag seatNbt,
          Vec3 seatLocalOffset,
-         double seatYCorrection
+         double seatYCorrection,
+         Entity holder
       ) {
          this.newSubLevel = newSubLevel;
          this.newPlotLevel = newPlotLevel;
@@ -812,7 +1020,7 @@ public final class SubLevelDimensionTransfer {
          this.seatNbt = seatNbt;
          this.seatLocalOffset = seatLocalOffset;
          this.seatYCorrection = seatYCorrection;
-         this.ticksLeft = 10;
+         this.holder = holder;
       }
    }
 
