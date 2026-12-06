@@ -1,0 +1,82 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.149'
+}
+
+version = mod_version
+group = 'com.bega.aerostarcomp'
+
+base {
+    archivesName = 'AeroStar'
+}
+
+// Minecraft 1.21.1 runs on Java 21.
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+
+    mods {
+        aerostarcomp {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The mods this one is compiled against are taken straight from the modpack:
+// copy their jars into ./libs (see libs/README.txt). Several of them carry
+// further jars inside META-INF/jarjar (Sable carries Veil and its companion
+// library, the Aeronautics bundle carries Simulated, Create carries Flywheel
+// and Ponder). Those inner jars hold classes this mod uses, so they are
+// unpacked into build/nested-libs before compiling.
+// ---------------------------------------------------------------------------
+def libsDir = file('libs')
+def nestedDir = file("${layout.buildDirectory.get().asFile}/nested-libs")
+
+def unpackNested
+unpackNested = { File jar ->
+    def inner = []
+    def zip = new java.util.zip.ZipFile(jar)
+    try {
+        zip.entries().each { entry ->
+            if (!entry.directory && entry.name.startsWith('META-INF/jarjar/') && entry.name.endsWith('.jar')) {
+                def out = new File(nestedDir, entry.name.substring(entry.name.lastIndexOf('/') + 1))
+                if (!out.exists()) {
+                    nestedDir.mkdirs()
+                    out.bytes = zip.getInputStream(entry).bytes
+                }
+                inner << out
+            }
+        }
+    } finally {
+        zip.close()
+    }
+    inner.each { unpackNested(it) }
+}
+
+def modJars = libsDir.listFiles({ File f -> f.name.endsWith('.jar') } as FileFilter) ?: new File[0]
+modJars.each { unpackNested(it) }
+
+[[~/^create-\d.*/, 'Create'], [~/^sable-neoforge.*/, 'Sable'], [~/^create-aeronautics-bundled.*/, 'Create Aeronautics (bundled)']].each { pair ->
+    if (!modJars.any { it.name.toLowerCase() ==~ pair[0] }) {
+        logger.warn("WARNING: no ${pair[1]} jar found in libs/. See libs/README.txt.")
+    }
+}
+
+dependencies {
+    compileOnly fileTree(dir: libsDir, include: '*.jar')
+    compileOnly fileTree(dir: nestedDir, include: '*.jar')
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    // List every problem in one go, so a failed build does not need repeating to see the rest.
+    options.compilerArgs += ['-Xmaxerrs', '500']
+}
+
+tasks.named('jar') {
+    manifest {
+        attributes('Implementation-Title': 'AeroStar', 'Implementation-Version': project.version)
+    }
+}

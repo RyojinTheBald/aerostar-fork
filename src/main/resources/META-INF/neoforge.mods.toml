@@ -1,0 +1,72 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="MIT"
+
+[[mixins]]
+config="aerostarcomp.mixins.json"
+
+[[mods]]
+modId="aerostarcomp"
+version="1.1.0-aocgt"
+displayName="AeroStar"
+logoFile="aerostar_icon.png"
+authors="Gabriel (BEGA)"
+credits="AeroStar by Gabriel (BEGA), itself a fork of 'Create: Northstar-Aeronautics Compatibility' by Vladi-YT-Dev (MIT). This build is a modified fork made for the All of Create - Aeronautics GregTech pack; see LICENSE_aerostar.txt and CHANGES.md."
+description='''
+AeroStar connects Create Aeronautics physics ships (Sable sub-levels) to the Northstar
+planet dimensions. Climb from a surface to its orbit with a Dimensional Drive, then use
+a Star Map to cross to another world.
+
+Modified fork (1.1.0-aocgt): works with Northstar 0.6, adds its own Star Maps, routes
+travel through orbits, and fixes ship and passenger selection on servers with several ships.
+'''
+
+[[dependencies.aerostarcomp]]
+    modId="neoforge"
+    type="required"
+    versionRange="[21.1.233,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.aerostarcomp]]
+    modId="minecraft"
+    type="required"
+    versionRange="[1.21.1]"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.aerostarcomp]]
+    modId="create"
+    type="required"
+    versionRange="[6.0.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.aerostarcomp]]
+    modId="sable"
+    type="required"
+    versionRange="[1.2.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.aerostarcomp]]
+    modId="northstar"
+    type="required"
+    versionRange="[0.5.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.aerostarcomp]]
+    modId="aeronautics_bundled"
+    type="required"
+    versionRange="[1.0.0,)"
+    ordering="AFTER"
+    side="BOTH"
+
+# Create Simulated provides the Physics Assembler our Orbital Physics Assembler extends + mixins into.
+[[dependencies.aerostarcomp]]
+    modId="simulated"
+    type="required"
+    versionRange="[1.0.0,)"
+    ordering="AFTER"
+    side="BOTH"
