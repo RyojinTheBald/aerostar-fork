@@ -45,6 +45,16 @@ All of the rules are in `travel/Worlds.java`.
 - A ship no longer arrives inside another one. Ships arrive above the spot they left from, so two ships
   from the same dock used to appear in the same place. The second now arrives in the nearest free place to the east.
 
+- After a transfer, a seated player is sat down on the ship's own seat block the way Create does it, and
+  Sable is told which ship they are now on.
+- Logging out on a ship outside the Overworld and coming back now puts the player on the ship
+  (`transfer/ShipLogin.java`), and sits them back down if they left seated. Two causes, both fixed:
+  - Sable 2.0.6 looks up a returning player's "login point" in the Overworld whatever dimension they
+    are in, so it never finds the right one elsewhere. AeroStar now repeats Sable's steps in the right dimension.
+  - During a transfer AeroStar saved each player's data, which made Sable record a login point for the
+    ship being left. That stale point was what Sable then found: the player came back at the old ship's
+    height and was not seated. Players are no longer saved during a transfer, and the old point is removed.
+
 ### Smaller things
 - The "Transfer:" log line shows the ship's position (its placeholders were never filled in).
 - Decompiler leftovers (raw casts, generated loop labels) cleaned up where the code was touched.

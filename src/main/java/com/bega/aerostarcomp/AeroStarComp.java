@@ -7,6 +7,7 @@ import com.bega.aerostarcomp.item.AeroStarCompCreativeTabs;
 import com.bega.aerostarcomp.item.AeroStarCompItems;
 import com.bega.aerostarcomp.menu.AeroStarCompMenuTypes;
 import com.bega.aerostarcomp.physics.OrbitGravitySystem;
+import com.bega.aerostarcomp.transfer.ShipLogin;
 import com.bega.aerostarcomp.transfer.SubLevelDimensionTransfer;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.registries.Registries;
@@ -40,6 +41,8 @@ public class AeroStarComp {
       NeoForge.EVENT_BUS.addListener(this::onServerTick);
       NeoForge.EVENT_BUS.addListener(OrbitGravitySystem::onPrePhysicsTick);
       NeoForge.EVENT_BUS.addListener(OrbitGravitySystem::onServerTick);
+      NeoForge.EVENT_BUS.addListener(ShipLogin::onPlayerLoggedIn);
+      NeoForge.EVENT_BUS.addListener(ShipLogin::onPlayerLoggedOut);
    }
 
    private void onAddBlockEntityBlocks(BlockEntityTypeAddBlocksEvent event) {
@@ -55,5 +58,6 @@ public class AeroStarComp {
 
    private void onServerTick(ServerTickEvent.Post event) {
       SubLevelDimensionTransfer.tick();
+      ShipLogin.tick();
    }
 }

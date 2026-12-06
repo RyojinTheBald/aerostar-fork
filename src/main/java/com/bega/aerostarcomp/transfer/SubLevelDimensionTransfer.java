@@ -2,16 +2,19 @@ package com.bega.aerostarcomp.transfer;
 
 import com.bega.aerostarcomp.AeroStarComp;
 import com.bega.aerostarcomp.travel.Worlds;
+import com.simibubi.create.content.contraptions.actors.seat.SeatBlock;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
 import dev.ryanhcode.sable.companion.math.Pose3d;
+import dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.plot.ServerLevelPlot;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
+import dev.ryanhcode.sable.sublevel.tracking_points.SubLevelTrackingPointSavedData;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
 import java.util.ArrayList;
 import java.util.List;
@@ -97,6 +100,21 @@ public final class SubLevelDimensionTransfer {
          double sx = job.newPlotCenter.getX() + job.seatLocalOffset.x;
          double sy = job.newPlotCenter.getY() + job.seatLocalOffset.y + job.seatYCorrection;
          double sz = job.newPlotCenter.getZ() + job.seatLocalOffset.z;
+
+         // Tell Sable which ship the player is on now. A seated player never touches the deck, so Sable
+         // does not notice by itself and goes on believing they are on the ship that was left behind.
+         retrack(player, job.newSubLevel);
+
+         // Where the ship has a Create seat at that spot, sit down on it the way Create does: a new seat
+         // entity, carrying nothing over from the ship that was left behind.
+         BlockPos seatPos = BlockPos.containing(sx, sy, sz);
+         if (job.newPlotLevel.getBlockState(seatPos).getBlock() instanceof SeatBlock) {
+            SeatBlock.sitDown(job.newPlotLevel, seatPos, player);
+            logSeated(player, job, "sat down on the seat block at " + seatPos.toShortString());
+            return;
+         }
+
+         // Any other kind of seat: rebuild the one that was captured before the jump.
          Optional<Entity> recreated = EntityType.create(job.seatNbt, job.newPlotLevel);
          if (recreated.isEmpty()) {
             AeroStarComp.LOGGER.warn("[REMOUNT] EntityType.create returned empty for captured seat of player {}", job.playerUuid);
@@ -107,11 +125,55 @@ public final class SubLevelDimensionTransfer {
          seat.moveTo(sx, sy, sz, seat.getYRot(), seat.getXRot());
          job.newPlotLevel.addFreshEntity(seat);
          boolean ok = player.startRiding(seat, true);
-         AeroStarComp.LOGGER
-            .info("[REMOUNT] (delayed) recreated seat for player {} at plot-level ({}, {}, {}) startRiding={}", new Object[]{job.playerUuid, sx, sy, sz, ok});
+         logSeated(player, job, "recreated the captured seat, startRiding=" + ok);
       } catch (Exception e) {
          AeroStarComp.LOGGER.warn("Failed delayed re-seat of player after transfer", e);
       }
+   }
+
+   /**
+    * Removes the login point Sable keeps for this player in the dimension they have just left.
+    *
+    * <p>Sable writes one whenever a player on a ship is saved, autosaves included. It names the ship that
+    * has now gone. Left behind in the Overworld, it is what Sable finds the next time the player logs in
+    * (see {@link ShipLogin}), and it sends them to where that ship used to be.
+    */
+   private static void forgetLoginPoint(ServerPlayer player, ServerLevel left) {
+      try {
+         SubLevelTrackingPointSavedData.getOrLoad(left).removeTrackingPoint(player.getUUID());
+      } catch (Throwable t) {
+         AeroStarComp.LOGGER.warn("Could not clear the old login point of {}", player.getUUID(), t);
+      }
+   }
+
+   /** Points Sable's record of "the ship this entity is on" at the given ship. */
+   private static void retrack(Entity entity, ServerSubLevel subLevel) {
+      try {
+         if (entity instanceof EntityMovementExtension tracked) {
+            tracked.sable$setTrackingSubLevel(subLevel);
+         }
+      } catch (Throwable t) {
+         AeroStarComp.LOGGER.warn("Could not update which ship {} is on", entity.getUUID(), t);
+      }
+   }
+
+   /** One line saying where a re-seated player ended up and which ship Sable thinks they are on. */
+   private static void logSeated(ServerPlayer player, SubLevelDimensionTransfer.PendingRemount job, String how) {
+      SubLevel tracking = Sable.HELPER.getTrackingSubLevel(player);
+      Entity vehicle = player.getVehicle();
+      SubLevel seatShip = vehicle == null ? null : Sable.HELPER.getContaining(vehicle);
+      AeroStarComp.LOGGER
+         .info(
+            "[REMOUNT] player {} {} | player at ({}) | ship={} tracked={} seat-on={}",
+            new Object[]{
+               job.playerUuid,
+               how,
+               String.format(Locale.ROOT, "%.1f, %.1f, %.1f", player.getX(), player.getY(), player.getZ()),
+               job.newSubLevel.getUniqueId(),
+               tracking == null ? "none" : tracking.getUniqueId(),
+               seatShip == null ? "none" : seatShip.getUniqueId()
+            }
+         );
    }
 
    public static boolean transfer(ServerSubLevel subLevel, ServerLevel source, ServerLevel target) {
@@ -297,7 +359,13 @@ public final class SubLevelDimensionTransfer {
             Vec3 worldPos = seatedAboard ? subLevel.logicalPose().transformPosition(vehicle.position()) : entity.position();
             Vec3 offset = new Vec3(worldPos.x - cx, worldPos.y - cy, worldPos.z - cz);
             CompoundTag nbt = new CompoundTag();
-            entity.saveWithoutId(nbt);
+            if (!(entity instanceof ServerPlayer)) {
+               // Only entities that are rebuilt on the other side need their data. A player is moved as they
+               // are, and saving a player who is on a ship makes Sable record a login point on this ship,
+               // in this dimension, which is about to be wrong on both counts.
+               entity.saveWithoutId(nbt);
+            }
+
             UUID trackedVehicleUuid = null;
             CompoundTag seatNbt = null;
             Vec3 seatLocalOffset = null;
@@ -328,7 +396,6 @@ public final class SubLevelDimensionTransfer {
                Vec3 worldVehiclePos = subLevel.logicalPose().transformPosition(vehicle.position());
                Vec3 offset = new Vec3(worldVehiclePos.x - cx, worldVehiclePos.y - cy, worldVehiclePos.z - cz);
                CompoundTag nbt = new CompoundTag();
-               player.saveWithoutId(nbt);
                SubLevelDimensionTransfer.SeatCapture cap = captureSeat(vehicle, subLevel, plotCenter);
                CompoundTag seatNbt = cap != null ? cap.nbt() : null;
                Vec3 seatLocalOffset = cap != null ? cap.offset() : null;
@@ -430,10 +497,12 @@ public final class SubLevelDimensionTransfer {
             if (player != null) {
                player.stopRiding();
                player.teleportTo(target, destX, destY, destZ, player.getYRot(), player.getXRot());
+               retrack(player, newSubLevel);
+               forgetLoginPoint(player, source);
                if (record.seatNbt() != null && record.seatLocalOffset() != null) {
                   PENDING_REMOUNT.add(
                      new SubLevelDimensionTransfer.PendingRemount(
-                        newPlotLevel, newPlotCenter, record.uuid(), record.seatNbt(), record.seatLocalOffset(), seatYCorrection
+                        newSubLevel, newPlotLevel, newPlotCenter, record.uuid(), record.seatNbt(), record.seatLocalOffset(), seatYCorrection
                      )
                   );
                   AeroStarComp.LOGGER.info("[REMOUNT] scheduled delayed re-seat for player {} ({} ticks)", new Object[]{record.uuid(), 10});
@@ -718,6 +787,7 @@ public final class SubLevelDimensionTransfer {
    }
 
    private static final class PendingRemount {
+      final ServerSubLevel newSubLevel;
       final ServerLevel newPlotLevel;
       final BlockPos newPlotCenter;
       final UUID playerUuid;
@@ -726,7 +796,16 @@ public final class SubLevelDimensionTransfer {
       final double seatYCorrection;
       int ticksLeft;
 
-      PendingRemount(ServerLevel newPlotLevel, BlockPos newPlotCenter, UUID playerUuid, CompoundTag seatNbt, Vec3 seatLocalOffset, double seatYCorrection) {
+      PendingRemount(
+         ServerSubLevel newSubLevel,
+         ServerLevel newPlotLevel,
+         BlockPos newPlotCenter,
+         UUID playerUuid,
+         CompoundTag seatNbt,
+         Vec3 seatLocalOffset,
+         double seatYCorrection
+      ) {
+         this.newSubLevel = newSubLevel;
          this.newPlotLevel = newPlotLevel;
          this.newPlotCenter = newPlotCenter;
          this.playerUuid = playerUuid;
